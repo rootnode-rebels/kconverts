@@ -652,16 +652,46 @@ def pptx_to_pdf(
             except Exception:
                 pass
 
-            def _render_shape(shape):
+            def _render_shape(shape, ox=0.0, oy=0.0, sx=1.0, sy=1.0):
                 if getattr(shape, "shape_type", None) == 6 and hasattr(shape, "shapes"):
+                    child_ox, child_oy, child_sx, child_sy = ox, oy, sx, sy
+                    try:
+                        xfrm = shape._element.xpath("./*[local-name()='grpSpPr']/*[local-name()='xfrm']")
+                        if xfrm:
+                            xf = xfrm[0]
+                            off = xf.find("{http://schemas.openxmlformats.org/drawingml/2006/main}off")
+                            ext = xf.find("{http://schemas.openxmlformats.org/drawingml/2006/main}ext")
+                            choff = xf.find("{http://schemas.openxmlformats.org/drawingml/2006/main}chOff")
+                            chext = xf.find("{http://schemas.openxmlformats.org/drawingml/2006/main}chExt")
+                            gx = float(off.get("x", 0)) if off is not None else float(getattr(shape, "left", 0) or 0)
+                            gy = float(off.get("y", 0)) if off is not None else float(getattr(shape, "top", 0) or 0)
+                            gw = float(ext.get("cx", 0)) if ext is not None else float(getattr(shape, "width", 0) or 0)
+                            gh = float(ext.get("cy", 0)) if ext is not None else float(getattr(shape, "height", 0) or 0)
+                            cx_off = float(choff.get("x", 0)) if choff is not None else 0.0
+                            cy_off = float(chext_y := choff.get("y", 0)) if choff is not None else 0.0
+                            cw = float(chext.get("cx", 0)) if chext is not None else gw
+                            ch = float(chext.get("cy", 0)) if chext is not None else gh
+                            scale_x = (gw / cw) if cw > 0 else 1.0
+                            scale_y = (gh / ch) if ch > 0 else 1.0
+                            child_sx = sx * scale_x
+                            child_sy = sy * scale_y
+                            child_ox = ox + gx * sx - cx_off * child_sx
+                            child_oy = oy + gy * sy - cy_off * child_sy
+                    except Exception:
+                        pass
                     for sub_shape in shape.shapes:
-                        _render_shape(sub_shape)
+                        _render_shape(sub_shape, child_ox, child_oy, child_sx, child_sy)
                     return
 
-                left_pt = float(getattr(shape, "left", 0) or 0) / 12700.0
-                top_pt = float(getattr(shape, "top", 0) or 0) / 12700.0
-                w_pt = float(getattr(shape, "width", 0) or 0) / 12700.0
-                h_pt = float(getattr(shape, "height", 0) or 0) / 12700.0
+                raw_left = float(getattr(shape, "left", 0) or 0)
+                raw_top = float(getattr(shape, "top", 0) or 0)
+                raw_w = float(getattr(shape, "width", 0) or 0)
+                raw_h = float(getattr(shape, "height", 0) or 0)
+
+                left_pt = (ox + raw_left * sx) / 12700.0
+                top_pt = (oy + raw_top * sy) / 12700.0
+                w_pt = (raw_w * sx) / 12700.0
+                h_pt = (raw_h * sy) / 12700.0
                 y_bottom = max(0.0, slide_h - top_pt - h_pt)
 
                 # Connector / straight line shapes
