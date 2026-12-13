@@ -715,6 +715,14 @@ def pptx_to_pdf(
 
                 w_box = max(20.0, w_pt if w_pt > 0 else slide_w)
                 h_box = max(20.0, h_pt if h_pt > 0 else slide_h)
+                rot = float(getattr(shape, "rotation", 0) or 0)
+                if abs(rot) > 0.1:
+                    cx_rot = left_pt + w_box / 2.0
+                    cy_rot = y_bottom + h_box / 2.0
+                    c.saveState()
+                    c.translate(cx_rot, cy_rot)
+                    c.rotate(-rot)
+                    c.translate(-cx_rot, -cy_rot)
 
                 # Optional solid shape fill and explicit border line
                 try:
@@ -777,6 +785,11 @@ def pptx_to_pdf(
                         for r_idx, row in enumerate(tbl.rows):
                             row_cells = []
                             for c_idx, cell in enumerate(row.cells):
+                                if getattr(cell, "is_merge_origin", False):
+                                    sw = getattr(cell, "span_width", 1) or 1
+                                    sh = getattr(cell, "span_height", 1) or 1
+                                    if sw > 1 or sh > 1:
+                                        tbl_styles.append(("SPAN", (c_idx, r_idx), (c_idx + sw - 1, r_idx + sh - 1)))
                                 # Preserve cell fill color
                                 try:
                                     if cell.fill and cell.fill.type == 1 and cell.fill.fore_color and cell.fill.fore_color.rgb:
@@ -833,11 +846,49 @@ def pptx_to_pdf(
                     except Exception:
                         pass
                 elif shape.has_text_frame:
+                    # Infer default placeholder font size when run/paragraph size is inherited
+                    ph_default_pt = 12
+                    ph_default_bold = False
+                    try:
+                        if getattr(shape, "is_placeholder", False):
+                            ph_type = int(shape.placeholder_format.type)
+                            if ph_type in (1, 3):  # TITLE, CENTER_TITLE
+                                ph_default_pt, ph_default_bold = 28, True
+                            elif ph_type == 4:  # SUBTITLE
+                                ph_default_pt = 18
+                            elif ph_type in (2, 7):  # BODY, OBJECT
+                                ph_default_pt = 14
+                            elif ph_type in (13, 14, 15, 16):  # SLIDE_NUMBER, HEADER, FOOTER, DATE
+                                ph_default_pt = 10
+                    except Exception:
+                        pass
+
                     flowables = []
-                    for paragraph in shape.text_frame.paragraphs:
+                    for p_idx, paragraph in enumerate(shape.text_frame.paragraphs):
                         rich_parts = []
-                        max_pt = 12
+                        max_pt = ph_default_pt
                         p_font = getattr(paragraph, "font", None)
+                        p_level = int(getattr(paragraph, "level", 0) or 0)
+
+                        # Detect bullet character or auto-numbering
+                        bullet_prefix = ""
+                        try:
+                            pPr = paragraph._p.pPr
+                            if pPr is not None:
+                                has_bu_none = pPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}buNone") is not None
+                                if not has_bu_none:
+                                    bu_char = pPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}buChar")
+                                    bu_num = pPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}buAutoNum")
+                                    if bu_char is not None:
+                                        bullet_prefix = html.escape(bu_char.get("char", "•")) + " "
+                                    elif bu_num is not None:
+                                        bullet_prefix = f"{p_idx + 1}. "
+                                    elif p_level > 0:
+                                        bullet_prefix = "• "
+                        except Exception:
+                            if p_level > 0:
+                                bullet_prefix = "• "
+
                         for run in paragraph.runs:
                             txt = html.escape(run.text).replace("\r\n", "<br/>").replace("\n", "<br/>").replace("\x0b", "<br/>")
                             if not txt:
@@ -859,6 +910,8 @@ def pptx_to_pdf(
                                 pt = int(run.font.size.pt)
                             elif p_font and p_font.size:
                                 pt = int(p_font.size.pt)
+                            else:
+                                pt = ph_default_pt
                             if pt:
                                 pt = max(6, min(pt, 60))
                                 if pt > max_pt:
@@ -866,7 +919,7 @@ def pptx_to_pdf(
                                 attrs.append(f'size="{pt}"')
                             if attrs:
                                 txt = f'<font {" ".join(attrs)}>{txt}</font>'
-                            is_bold = (run.font and run.font.bold) or (p_font and p_font.bold and (not run.font or run.font.bold is None))
+                            is_bold = (run.font and run.font.bold) or (p_font and p_font.bold and (not run.font or run.font.bold is None)) or (ph_default_bold and (not run.font or run.font.bold is None))
                             is_italic = (run.font and run.font.italic) or (p_font and p_font.italic and (not run.font or run.font.italic is None))
                             if is_bold:
                                 txt = f'<b>{txt}</b>'
@@ -875,14 +928,18 @@ def pptx_to_pdf(
                             rich_parts.append(txt)
                         if rich_parts:
                             rl_align = align_map.get(getattr(paragraph, "alignment", None), TA_LEFT)
+                            left_indent = (12 * (p_level + 1)) if bullet_prefix else (12 * p_level)
+                            first_indent = -10 if bullet_prefix else 0
                             p_style = ParagraphStyle(
-                                name=f"SlidePara_{max_pt}_{rl_align}",
+                                name=f"SlidePara_{max_pt}_{rl_align}_{p_level}",
                                 parent=styles["Normal"],
                                 fontSize=max_pt,
                                 leading=max(16, int(max_pt * 1.32)),
                                 alignment=rl_align,
+                                leftIndent=left_indent,
+                                firstLineIndent=first_indent,
                             )
-                            flowables.append(Paragraph("".join(rich_parts), p_style))
+                            flowables.append(Paragraph(f"{bullet_prefix}{''.join(rich_parts)}", p_style))
                             flowables.append(Spacer(1, 4))
                     if flowables:
                         frame = Frame(
@@ -897,6 +954,9 @@ def pptx_to_pdf(
                             showBoundary=0,
                         )
                         frame.addFromList([KeepInFrame(max(10.0, w_box - 8), max(10.0, h_box - 4), flowables, mode="shrink")], c)
+
+                if abs(rot) > 0.1:
+                    c.restoreState()
 
             for shape in slide.shapes:
                 _render_shape(shape)
