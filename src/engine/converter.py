@@ -639,18 +639,27 @@ def pptx_to_pdf(
             return None
 
         for s_idx, slide in enumerate(prs.slides):
-            # Slide solid background if set
-            try:
-                bg_fill = slide.background.fill
-                if bg_fill.type == 1 and bg_fill.fore_color and bg_fill.fore_color.rgb:
-                    bg_col = _rgb_to_rl_color(bg_fill.fore_color.rgb)
-                    if bg_col:
-                        c.saveState()
-                        c.setFillColor(bg_col)
-                        c.rect(0, 0, slide_w, slide_h, fill=1, stroke=0)
-                        c.restoreState()
-            except Exception:
-                pass
+            # Slide / Layout / Master solid background if set
+            bg_drawn = False
+            for bg_owner in (
+                slide,
+                getattr(slide, "slide_layout", None),
+                getattr(getattr(slide, "slide_layout", None), "slide_master", None),
+            ):
+                if bg_drawn or bg_owner is None:
+                    continue
+                try:
+                    bg_fill = bg_owner.background.fill
+                    if bg_fill.type == 1 and bg_fill.fore_color and bg_fill.fore_color.rgb:
+                        bg_col = _rgb_to_rl_color(bg_fill.fore_color.rgb)
+                        if bg_col:
+                            c.saveState()
+                            c.setFillColor(bg_col)
+                            c.rect(0, 0, slide_w, slide_h, fill=1, stroke=0)
+                            c.restoreState()
+                            bg_drawn = True
+                except Exception:
+                    pass
 
             def _render_shape(shape, ox=0.0, oy=0.0, sx=1.0, sy=1.0):
                 if getattr(shape, "shape_type", None) == 6 and hasattr(shape, "shapes"):
@@ -845,6 +854,48 @@ def pptx_to_pdf(
                             frame.addFromList([KeepInFrame(w_box, h_box, [rl_table], mode="shrink")], c)
                     except Exception:
                         pass
+                elif getattr(shape, "has_chart", False):
+                    try:
+                        chart = shape.chart
+                        plot = chart.plots[0]
+                        cats = [str(cat) for cat in plot.categories] if plot.categories else []
+                        series_list = list(plot.series)
+                        if series_list:
+                            n_cats = max(len(cats), max(len(s.values) for s in series_list), 1)
+                            all_vals = [float(v) for s in series_list for v in s.values if v is not None]
+                            max_v = max(all_vals + [1.0])
+                            min_v = min(all_vals + [0.0])
+                            span_v = max(max_v - min_v, 1e-6)
+                            chart_l = left_pt + 28
+                            chart_b = y_bottom + 24
+                            chart_w = max(40.0, w_box - 40)
+                            chart_h = max(40.0, h_box - 36)
+                            zero_y = chart_b + ((-min_v) / span_v) * chart_h
+
+                            c.saveState()
+                            c.setStrokeColor(colors.grey)
+                            c.setLineWidth(0.6)
+                            c.rect(chart_l, chart_b, chart_w, chart_h, fill=0, stroke=1)
+                            c.line(chart_l, zero_y, chart_l + chart_w, zero_y)
+
+                            palette = [colors.HexColor("#C00000"), colors.HexColor("#7F7F7F"), colors.HexColor("#2563EB"), colors.HexColor("#10B981")]
+                            group_w = chart_w / n_cats
+                            bar_w = max(4.0, (group_w * 0.7) / max(len(series_list), 1))
+                            for ci in range(n_cats):
+                                gx = chart_l + ci * group_w + group_w * 0.15
+                                for si, ser in enumerate(series_list):
+                                    val = float(ser.values[ci]) if ci < len(ser.values) and ser.values[ci] is not None else 0.0
+                                    bh = (val / span_v) * chart_h
+                                    c.setFillColor(palette[si % len(palette)])
+                                    by = zero_y if bh >= 0 else zero_y + bh
+                                    c.rect(gx + si * bar_w, by, bar_w * 0.9, abs(bh), fill=1, stroke=0)
+                                if ci < len(cats):
+                                    c.setFillColor(colors.black)
+                                    c.setFont("Helvetica", 7)
+                                    c.drawCentredString(chart_l + (ci + 0.5) * group_w, chart_b - 10, cats[ci][:10])
+                            c.restoreState()
+                    except Exception:
+                        pass
                 elif shape.has_text_frame:
                     # Infer default placeholder font size when run/paragraph size is inherited
                     ph_default_pt = 12
@@ -957,6 +1008,17 @@ def pptx_to_pdf(
 
                 if abs(rot) > 0.1:
                     c.restoreState()
+
+            # Render non-placeholder shapes from Slide Master and Slide Layout first
+            layout = getattr(slide, "slide_layout", None)
+            master = getattr(layout, "slide_master", None)
+            for bg_shapes_owner in (master, layout):
+                if bg_shapes_owner is None:
+                    continue
+                for bg_shape in bg_shapes_owner.shapes:
+                    if getattr(bg_shape, "is_placeholder", False):
+                        continue
+                    _render_shape(bg_shape)
 
             for shape in slide.shapes:
                 _render_shape(shape)
