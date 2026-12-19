@@ -1212,7 +1212,7 @@ export default function App() {
                   >
                     {selectedFiles.map((file, idx) => (
                       <div
-                        key={`${file}-${idx}`}
+                        key={file}
                         onMouseEnter={() => {
                           if (dragIdx === null || dragIdx === idx) return;
                           const next = [...selectedFiles];
@@ -1221,9 +1221,13 @@ export default function App() {
                           setSelectedFiles(next);
                           setDragIdx(idx);
                         }}
-                        className={`px-3.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors ${
+                        className={`px-3.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs transition-all duration-150 ease-out ${
                           dragIdx === idx
-                            ? "border-indigo-500 bg-indigo-500/10"
+                            ? "border-indigo-500 bg-indigo-500/15 scale-[1.015] shadow-md z-10 relative"
+                            : dragIdx !== null
+                            ? darkMode
+                              ? "bg-white/[0.02] border-white/10 opacity-85"
+                              : "bg-zinc-50 border-zinc-200 opacity-85"
                             : darkMode
                             ? "bg-white/[0.03] border-white/10"
                             : "bg-zinc-50 border-zinc-200"
@@ -1409,6 +1413,64 @@ export default function App() {
                         ))}
                       </div>
                     )}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-emerald-500/20">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFiles([]);
+                          setResult(null);
+                          setError(null);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                          darkMode ? "border-white/15 text-zinc-200 hover:bg-white/10" : "border-zinc-300 text-zinc-800 hover:bg-zinc-100"
+                        }`}
+                      >
+                        {(() => {
+                          const verbMap = {
+                            merge: "Merge",
+                            split: "Split",
+                            organize: "Organize",
+                            rotate: "Rotate",
+                            crop: "Crop",
+                            remove_pages: "Remove Pages",
+                            extract_pages: "Extract",
+                            nup: "Tile",
+                            edit_pdf: "Edit",
+                            sign: "Sign",
+                            watermark: "Watermark",
+                            page_numbers: "Number",
+                            metadata: "Update Metadata",
+                            compare: "Compare",
+                            compress: "Compress",
+                            repair: "Repair",
+                            flatten: "Flatten",
+                            grayscale: "Grayscale",
+                            invert: "Invert",
+                            pdfa: "Convert",
+                            protect: "Protect",
+                            unlock: "Unlock",
+                            ocr: "Extract",
+                            searchable_pdf: "Make Searchable",
+                          };
+                          const verb = verbMap[selectedTool.id] || "Convert";
+                          return `${verb} Again`;
+                        })()}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTool(null);
+                          setSelectedFiles([]);
+                          setResult(null);
+                          setError(null);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                          darkMode ? "border-white/15 text-zinc-200 hover:bg-white/10" : "border-zinc-300 text-zinc-800 hover:bg-zinc-100"
+                        }`}
+                      >
+                        Go to Home
+                      </button>
+                    </div>
                   </div>
                 )}
                 {error && (
