@@ -32,17 +32,19 @@ def add_watermark(
             rect = page.rect
             cx = (rect.x0 + rect.x1) / 2.0
             cy = (rect.y0 + rect.y1) / 2.0
+            center = pymupdf.Point(cx, cy)
 
-            point = pymupdf.Point(cx - (len(text) * font_size * 0.25), cy)
-            
-            # Draw semi-transparent watermark text with arbitrary rotation
+            tw = pymupdf.get_text_length(text, fontname="helv", fontsize=font_size)
+            point = pymupdf.Point(cx - tw / 2.0, cy + font_size * 0.35)
+
+            # Draw semi-transparent watermark text centered and rotated around page center
             page.insert_text(
                 point,
                 text,
                 fontsize=font_size,
                 fontname="helv",
                 color=color,
-                morph=(point, pymupdf.Matrix(rotation)),
+                morph=(center, pymupdf.Matrix(rotation)),
                 fill_opacity=opacity
             )
 

@@ -177,7 +177,22 @@ def execute_tool(tool_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
 
     if tool_id == "watermark":
         out = output_path or _default_output_path(primary, "watermarked", ".pdf")
-        add_watermark(primary, out, text=params.get("text", "CONFIDENTIAL"), font_size=float(params.get("font_size", 46)), opacity=float(params.get("opacity", 0.25)), rotation=float(params.get("rotation", 45)))
+        raw_color = str(params.get("color", "#808080")).lstrip("#")
+        rgb_color = (0.5, 0.5, 0.5)
+        if len(raw_color) == 6:
+            try:
+                rgb_color = tuple(int(raw_color[i:i+2], 16) / 255.0 for i in (0, 2, 4))
+            except ValueError:
+                pass
+        add_watermark(
+            primary,
+            out,
+            text=params.get("text", "CONFIDENTIAL"),
+            font_size=float(params.get("font_size", 46)),
+            opacity=float(params.get("opacity", 0.25)),
+            rotation=float(params.get("rotation", 45)),
+            color=rgb_color,
+        )
         return {"output": out, "message": f"Watermarked PDF saved to {os.path.basename(out)}"}
 
     if tool_id == "page_numbers":
