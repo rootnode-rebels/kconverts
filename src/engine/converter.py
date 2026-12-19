@@ -1,11 +1,47 @@
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 from typing import List, Callable, Optional
 import pymupdf
 from PIL import Image
 
 # Prevent decompression bomb attacks
 Image.MAX_IMAGE_PIXELS = 100_000_000
+
+
+def _try_libreoffice_to_pdf(input_path: str, pdf_path: str) -> bool:
+    """Try converting an Office document to PDF via headless LibreOffice if available."""
+    candidates = [
+        shutil.which("soffice"),
+        shutil.which("libreoffice"),
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+    ]
+    soffice = next((p for p in candidates if p and os.path.exists(p)), None)
+    if not soffice:
+        return False
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            res = subprocess.run(
+                [soffice, "--headless", "--norestore", "--convert-to", "pdf", "--outdir", tmp_dir, os.path.abspath(input_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=120,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if res.returncode != 0:
+                return False
+            base = os.path.splitext(os.path.basename(input_path))[0]
+            generated = os.path.join(tmp_dir, f"{base}.pdf")
+            if os.path.exists(generated):
+                shutil.move(generated, pdf_path)
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def pdf_to_docx(
@@ -81,8 +117,9 @@ def docx_to_pdf(
         converted = False
 
     if not converted:
-        if progress_callback:
-            progress_callback(2, 4, "Converting document content...")
+        converted = _try_libreoffice_to_pdf(docx_path, pdf_path)
+
+    if not converted:
         import html
         import io
         import docx
@@ -593,6 +630,9 @@ def pptx_to_pdf(
         converted = False
 
     if not converted:
+        converted = _try_libreoffice_to_pdf(pptx_path, pdf_path)
+
+    if not converted:
         if progress_callback:
             progress_callback(2, 4, "Extracting slide contents...")
 
@@ -1073,6 +1113,9 @@ def excel_to_pdf(
             pythoncom.CoUninitialize()
     except Exception:
         converted = False
+
+    if not converted:
+        converted = _try_libreoffice_to_pdf(xlsx_path, pdf_path)
 
     if not converted:
         if progress_callback:
